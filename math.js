@@ -7,18 +7,52 @@ function valid(n) {
   return n;
 }
 function closeTo(a, b) {
-  return Math.abs(a - b) <= 1e-11 * Math.max(1, Math.abs(a), Math.abs(b));
+  // Compare relatively unless one side is zero, so 1.6×10⁻¹⁹ and 1.7×10⁻¹⁹ stay distinct.
+  return Math.abs(a - b) <= 1e-11 * (a && b ? Math.max(Math.abs(a), Math.abs(b)) : 1);
+}
+// The real unit keeps 23 digits. Drop the binary residue left by sums such as 1-0.9-0.1.
+function sum(a, b) {
+  const v = a + b;
+  if (Number.isInteger(a) && Number.isInteger(b)) return v;
+  return Math.abs(v) < 1e-15 * Math.max(Math.abs(a), Math.abs(b)) ? 0 : v;
+}
+// log₃243 evaluates to 4.999999999999999. Treat such values as the integer they stand for.
+function nearInteger(v) {
+  const n = Math.round(v);
+  return Math.abs(v - n) <= 2e-15 * Math.abs(v) ? n : v;
 }
 function radians(angle) {
   return angle === "D" ? Math.PI / 180 : angle === "G" ? Math.PI / 200 : 1;
+}
+// Reduce degrees and gradians before converting, so multiples of a right angle stay exact.
+function trig(op, a, angle) {
+  const unit = radians(angle);
+  const turn = angle === "D" ? 360 : angle === "G" ? 400 : 0;
+  // Input range given in the manual, p. 135.
+  if (!(Math.abs(a) < (angle === "D" ? 9e9 : angle === "G" ? 1e10 : 157079632.7))) fail();
+  const quarter = turn ? ((a % turn) / turn) * 4 : NaN;
+  let sin, cos;
+  if (Number.isInteger(quarter)) {
+    const i = (quarter + 4) % 4;
+    sin = [0, 1, 0, -1][i];
+    cos = [1, 0, -1, 0][i];
+  } else {
+    const x = turn ? (a % turn) * unit : a;
+    const clean = (v) => (Math.abs(x) > 1 && Math.abs(v) < 1e-15 * Math.abs(x) ? 0 : v);
+    sin = clean(Math.sin(x));
+    cos = clean(Math.cos(x));
+    if (op === "tan" && sin && cos) return Math.tan(x);
+  }
+  if (op === "tan") return cos ? sin / cos : fail();
+  return op === "sin" ? sin : cos;
 }
 function integer(v, min, max) {
   if (!Number.isInteger(v) || v < min || v > max) fail("范围错误");
   return v;
 }
 function choices(n, k, permutation) {
-  integer(n, 0, 1e10);
-  integer(k, 0, n);
+  n = integer(nearInteger(n), 0, 1e10);
+  k = integer(nearInteger(k), 0, n);
   const count = permutation ? k : Math.min(k, n - k);
   let v = 1;
   for (let i = 1; i <= count; i++) v = valid((v * (n - i + 1)) / (permutation ? 1 : i));
@@ -88,10 +122,10 @@ const priority = {
   "*": 5,
   "/": 5,
   "÷R": 5,
-  "·": 5,
-  nPr: 6,
-  nCr: 6,
-  "∠": 6,
+  "·": 6,
+  nPr: 7,
+  nCr: 7,
+  "∠": 7,
   "^": 9,
   "!": 10,
   "%": 10,
@@ -113,8 +147,8 @@ const basicFunctions = {
   ln: Math.log,
   exp: Math.exp,
   cbrt: Math.cbrt,
-  Int: Math.trunc,
-  Intg: Math.floor,
+  Int: (a) => Math.trunc(nearInteger(a)),
+  Intg: (a) => Math.floor(nearInteger(a)),
   gcd,
   lcm: (a, b) => (a && b ? Math.abs((a / gcd(a, b)) * b) : 0),
   min: Math.min,
@@ -169,8 +203,9 @@ const names = [
   "xnor",
 ].sort((a, b) => b.length - a.length);
 function tokenize(source, base) {
-  let rest = source
-    .replace(/\s/g, "")
+  // Spaces separate one-letter names from digits: "2 e +3" is 2𝑒+3, while "2e+3" is 2000.
+  // Base-N digits A–F must join up again.
+  let rest = (base ? source.replace(/\s/g, "") : source.trim())
     .replaceAll("×", "*")
     .replace(/÷(?!R)/g, "/")
     .replaceAll("−", "-")
@@ -183,7 +218,7 @@ function tokenize(source, base) {
     .replaceAll("≠", "!=");
   if (rest.length > 1600) fail("堆栈错误");
   const tokens = [];
-  while (rest) {
+  while ((rest = rest.trimStart())) {
     if (base && rest.startsWith("Ans")) {
       tokens.push("Ans");
       rest = rest.slice(3);
@@ -230,7 +265,7 @@ function parse(source, base) {
     const first = tokens[i++];
     let left;
     if (typeof first === "number") left = first;
-    else if (first === "+" || first === "-") left = first === "-" ? ["-", 0, expression(8)] : expression(8);
+    else if (first === "+" || first === "-") left = first === "-" ? ["-", 0, expression(9)] : expression(9);
     else if (first === "(") {
       left = expression();
       endGroup();
@@ -254,7 +289,7 @@ function parse(source, base) {
       const token = tokens[i];
       if ([")", ","].includes(token)) break;
       const implicit = !Object.hasOwn(priority, token);
-      const level = implicit ? 7 : priority[token];
+      const level = implicit ? 8 : priority[token];
       if (level < min) break;
       if (!implicit) i++;
       if (token === "!" || token === "%") left = [token, left];
@@ -282,35 +317,83 @@ function parse(source, base) {
   if (i !== tokens.length) fail("语法错误");
   return tree;
 }
+// Gauss–Kronrod 7-15 nodes and weights on [-1, 1]. Odd entries are the Gauss nodes.
+const kronrodNodes = [
+  0.9914553711208126, 0.9491079123427585, 0.8648644233597691, 0.7415311855993945, 0.5860872354676911,
+  0.4058451513773972, 0.2077849550078985, 0,
+];
+const kronrodWeights = [
+  0.0229353220105292, 0.0630920926299786, 0.1047900103222502, 0.1406532597155259, 0.1690047266392679,
+  0.1903505780647854, 0.2044329400752989, 0.2094821410847278,
+];
+const gaussWeights = [0.1294849661688697, 0.2797053914892767, 0.3818300505051189, 0.4179591836734694];
 function integrate(fn, a, b) {
-  function refine(l, r, fl, fm, fr, area, tol, depth) {
+  function rule(l, r) {
     const mid = (l + r) / 2,
-      f1 = fn((l + mid) / 2),
-      f2 = fn((mid + r) / 2);
-    const left = ((mid - l) * (fl + 4 * f1 + fm)) / 6,
-      right = ((r - mid) * (fm + 4 * f2 + fr)) / 6;
-    const delta = left + right - area;
-    if (Math.abs(delta) < 15 * tol) return left + right + delta / 15;
-    if (!depth) fail("无法收敛");
-    return (
-      refine(l, mid, fl, f1, fm, left, tol / 2, depth - 1) +
-      refine(mid, r, fm, f2, fr, right, tol / 2, depth - 1)
-    );
+      half = (r - l) / 2;
+    let kronrod = 0,
+      gauss = 0,
+      size = 0;
+    kronrodNodes.forEach((node, i) => {
+      for (const t of node ? [-node, node] : [0]) {
+        const v = fn(mid + half * t);
+        kronrod += kronrodWeights[i] * v;
+        size += kronrodWeights[i] * Math.abs(v);
+        if (i % 2) gauss += gaussWeights[(i - 1) / 2] * v;
+      }
+    });
+    return {
+      l,
+      r,
+      value: kronrod * half,
+      size: size * Math.abs(half),
+      error: Math.abs((kronrod - gauss) * half),
+    };
   }
-  let value = 0;
-  for (let i = 0; i < 12; i++) {
-    const l = a + ((b - a) * i) / 12,
-      r = a + ((b - a) * (i + 1)) / 12;
-    const fl = fn(l),
-      fm = fn((l + r) / 2),
-      fr = fn(r);
-    value += refine(l, r, fl, fm, fr, ((r - l) * (fl + 4 * fm + fr)) / 6, 1e-11, 19);
+  const panels = Array.from({ length: 8 }, (_, i) =>
+    rule(a + ((b - a) * i) / 8, a + ((b - a) * (i + 1)) / 8)
+  );
+  // Halve the worst panel until the error is negligible beside the integral of |f|.
+  const add = (key) => panels.reduce((s, p) => s + p[key], 0);
+  for (let k = 0; k < 600 && add("error") > 1e-12 * add("size"); k++) {
+    const worst = panels.reduce((best, p, i) => (p.error > panels[best].error ? i : best), 0);
+    const { l, r } = panels[worst];
+    const mid = (l + r) / 2;
+    if (mid === l || mid === r) break;
+    panels.splice(worst, 1, rule(l, mid), rule(mid, r));
   }
-  return value;
+  if (add("error") > 1e-9 * add("size")) fail("无法收敛");
+  return add("value");
 }
 function derivative(fn, x) {
-  const h = Math.max(1, Math.abs(x)) * 0.0003;
-  return (fn(x - 2 * h) - fn(x + 2 * h) + 8 * (fn(x + h) - fn(x - h))) / (12 * h);
+  const estimate = (h) => (fn(x - 2 * h) - fn(x + 2 * h) + 8 * (fn(x + h) - fn(x - h))) / (12 * h);
+  let h = Math.max(1, Math.abs(x)) * 0.0003;
+  let previous = null,
+    best = null,
+    gap = Infinity,
+    problem;
+  // Shrink the step while it crosses a pole or the edge of the domain, as for ln(x) near zero.
+  for (let i = 0; i < 24 && h > Math.abs(x) * 1e-6; i++, h /= 4) {
+    let value;
+    try {
+      value = estimate(h);
+    } catch (e) {
+      problem = e;
+      previous = null;
+      continue;
+    }
+    if (previous !== null) {
+      const change = Math.abs(value - previous);
+      if (change <= 1e-10 * Math.abs(value)) return previous;
+      if (change < gap) {
+        gap = change;
+        best = i === 1 ? previous : value;
+      }
+    }
+    previous = value;
+  }
+  if (best === null) throw problem;
+  return best;
 }
 function evaluate(tree, env) {
   const unit = radians(env.angle);
@@ -325,7 +408,8 @@ function evaluate(tree, env) {
       if (node === "e") return Math.E;
       if (node === "Ran") return Math.floor(1000 * Math.random()) / 1000;
       if (node === "i") return new Complex(0, 1);
-      return env.vars[node] ?? fail("变量未定义");
+      const value = env.vars[node] ?? fail("变量未定义");
+      return value instanceof Complex && !value.im ? value.re : value;
     }
     const [op, ...args] = node;
     if (["int", "diff", "sum", "prod"].includes(op)) {
@@ -370,18 +454,17 @@ function evaluate(tree, env) {
         if (env.notation === "Sci") return Number(a.toPrecision(env.digits));
       }
       if (["sin", "cos", "tan"].includes(op)) {
-        if (op === "tan" && Math.abs(Math.cos(a * unit)) < 1e-14) fail();
-        const v = fn(a * unit);
-        return Math.abs(v) < 1e-15 && Math.abs(a * unit) > 1 ? 0 : v;
+        if (complex) fail();
+        return trig(op, a, env.angle);
       }
       if (["asin", "acos", "atan"].includes(op)) return valid(fn(a) / unit);
       return valid(fn(...values));
     }
     switch (op) {
       case "+":
-        return a + b;
+        return sum(a, b);
       case "-":
-        return a - b;
+        return sum(a, -b);
       case "*":
         return a * b;
       case "/":
@@ -439,7 +522,7 @@ function evaluate(tree, env) {
       case "Pol":
         return { pair: [Math.hypot(a, b), Math.atan2(b, a) / unit], labels: ["r=", " θ="] };
       case "Rec":
-        return { pair: [a * Math.cos(b * unit), a * Math.sin(b * unit)], labels: ["x=", " y="] };
+        return { pair: [a * trig("cos", b, env.angle), a * trig("sin", b, env.angle)], labels: ["x=", " y="] };
       case "<":
         return a < b;
       case ">":

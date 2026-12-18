@@ -107,7 +107,8 @@ function numberText(text) {
 function scientificText(v, exponent) {
   const digits = settings.notation === "Sci" ? settings.digits : 10;
   const value = v / 10 ** exponent;
-  const places = Math.max(0, digits - 1 - Math.floor(Math.log10(Math.abs(value) || 1)));
+  // Read the exponent after rounding: 0.9999999999999999 shows as 1.000000000, not 1.0000000000.
+  const places = Math.max(0, digits - 1 - Number(v.toExponential(digits - 1).split("e")[1]) + exponent);
   const mantissa = settings.notation === "Sci" ? value.toFixed(Math.min(places, 18)) : plain(value);
   if (settings.engineering && exponent % 3 === 0 && exponent >= -15 && exponent <= 18)
     return numberText(mantissa) + engineeringSymbols[exponent / 3 + 5];
@@ -126,7 +127,11 @@ function decimal(v) {
     const exponent = Number(v.toExponential(notation === "Sci" ? digits - 1 : 9).split("e")[1]);
     return scientificText(v, exponent);
   }
-  return numberText(notation === "Fix" ? v.toFixed(digits) : plain(v));
+  if (notation === "Fix") return numberText(v.toFixed(digits));
+  // Norm 2 writes 1.5×10⁻⁷ out in full, where String() would give "1.5e-7".
+  if (n && n < 1e-6)
+    return numberText(v.toFixed(9 - Number(v.toExponential(9).split("e")[1])).replace(/0+$/, ""));
+  return numberText(plain(v));
 }
 function fractionResult(p, q, mixed = false) {
   const whole = mixed ? Math.floor(p / q) : 0;

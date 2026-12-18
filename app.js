@@ -1277,18 +1277,9 @@ function degreeMenu(kind) {
           if (relation) {
             const intervals = inequality(row, relation, plain);
             const answer = intervals.join(settings.comma ? ";" : ",");
-            const label = answer.replace(/−?\d+(?:\.\d+)?(?:e[+−]?\d+)?/g, (_, offset) =>
-              offset === 0 ? "a" : "b"
-            );
-            solutions([
-              {
-                label:
-                  intervals.length > 1
-                    ? "x≤a,b≤x".replaceAll("≤", relation.length === 2 ? "≤" : "<")
-                    : label,
-                value: answer,
-              },
-            ]);
+            let letter = 0;
+            const label = answer.replace(/−?\d+(?:\.\d+)?(?:e[+−]?\d+)?/g, () => "abcd"[letter++]);
+            solutions([{ label, value: answer }]);
             return;
           }
           const roots = rootsOf(row).filter((v) => settings.complexRoots || !(v instanceof Complex));
@@ -1939,7 +1930,9 @@ window.addEventListener("paste", (event) => {
       s.queue = [];
       s.result = null;
     }
-    for (const char of text) input(char);
+    // Pasted text may hold scientific notation. Keep 1.5e-3 as one number.
+    const number = app === 6 ? /./gsu : /(?:\d+\.?\d*|\.\d+)[eE][+-]?\d+|./gsu;
+    for (const part of text.match(number)) input(part);
     s.undo = before;
   });
   restartTimer();

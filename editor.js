@@ -42,6 +42,8 @@ function escapeText(value) {
 function linear(tokens) {
   return tokens
     .map((token) => {
+      // Keep 2𝑒+3 and 2E+3 from reading as 2×10³, and 𝑒xπ from reading as exp.
+      if (/^[A-Fexyzi]$/.test(token)) return " " + token + " ";
       if (typeof token === "string") return token;
       if (token.source) return token.source;
       const args = token.fields.map(linear);
