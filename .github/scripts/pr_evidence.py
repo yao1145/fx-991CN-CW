@@ -86,18 +86,19 @@ class Evidence(HTMLParser):
             self.heading = None
 
 
-def missing_items(html):
+def evaluate(html):
     evidence = Evidence()
     evidence.feed(html)
     evidence.close()
     missing = []
     if not has_description("".join(evidence.description)):
         missing.append("请在「修改说明」中写明改动的位置和内容。")
-    if DEVICE not in evidence.images:
-        missing.append("请在「原机图片」下插入 fx-991CN CW 实机照片。")
     if RESULT not in evidence.images:
         missing.append("请在「修改后效果图」下插入修改后的网页截图。")
-    return missing
+    recommendations = []
+    if DEVICE not in evidence.images:
+        recommendations.append("「原机图片」为选填，推荐补充 fx-991CN CW 实机照片以便对照核实。")
+    return missing, recommendations
 
 
 def api(endpoint, method="GET", payload=None, accept="application/vnd.github+json"):
@@ -125,11 +126,16 @@ def main():
     pr = api(f"repos/{repo}/pulls/{event['number']}", accept="application/vnd.github.full+json")
     if pr["head"]["sha"] != sha:
         errors = ["PR 已更新，请查看最新提交的检查结果。"]
+        recommendations = []
     else:
-        errors = missing_items(pr.get("body_html") or "")
+        errors, recommendations = evaluate(pr.get("body_html") or "")
 
-    title = "请补全 PR 正文" if errors else "修改说明、原机图片和修改后效果图已齐全"
-    summary = "\n".join(f"- {error}" for error in errors) or title
+    if errors:
+        title = "请补全 PR 正文"
+        summary = "\n".join(f"- {error}" for error in errors)
+    else:
+        title = "修改说明和修改后效果图已齐全"
+        summary = "\n\n".join([title, *recommendations])
     api(f"{checks}/{check['id']}", "PATCH", {
         "status": "completed",
         "conclusion": "failure" if errors else "success",
