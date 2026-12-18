@@ -1,0 +1,45 @@
+name: PR evidence validation
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/pr-evidence.yml
+      - .github/scripts/*pr_evidence.py
+      - .github/pull_request_template.md
+
+# Serialize edits and read the latest PR body even when an old run is retried.
+concurrency:
+  group: pr-evidence-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: write
+
+jobs:
+  validate:
+    name: Validate PR evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      # pull_request_target runs with write access. Only use the base branch code.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: Test the template and validator
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/test_pr_evidence.py
+      - name: Check the current PR description and report on its head commit
+        if: github.event_name == 'pull_request_target'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/pr_evidence.py
