@@ -115,14 +115,7 @@ def api(endpoint, method="GET", payload=None, accept="application/vnd.github+jso
 def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     repo = os.environ["GITHUB_REPOSITORY"]
-    run_url = f"{os.environ['GITHUB_SERVER_URL']}/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     sha = event["pull_request"]["head"]["sha"]
-    checks = f"repos/{repo}/check-runs"
-    # The workflow itself runs on main. The required check belongs to the PR commit.
-    check = api(checks, "POST", {
-        "name": "PR evidence", "head_sha": sha, "status": "in_progress",
-        "details_url": run_url,
-    })
     pr = api(f"repos/{repo}/pulls/{event['number']}", accept="application/vnd.github.full+json")
     if pr["head"]["sha"] != sha:
         errors = ["PR 已更新，请查看最新提交的检查结果。"]
@@ -131,17 +124,13 @@ def main():
         errors, recommendations = evaluate(pr.get("body_html") or "")
 
     if errors:
-        title = "请补全 PR 正文"
         summary = "\n".join(f"- {error}" for error in errors)
     else:
-        title = "修改说明和修改后效果图已齐全"
-        summary = "\n\n".join([title, *recommendations])
-    api(f"{checks}/{check['id']}", "PATCH", {
-        "status": "completed",
-        "conclusion": "failure" if errors else "success",
-        "output": {"title": title, "summary": summary},
-    })
+        summary = "\n\n".join(["修改说明和修改后效果图已齐全", *recommendations])
     print(summary)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        Path(summary_path).write_text(summary + "\n", encoding="utf-8")
     return int(bool(errors))
 
 
